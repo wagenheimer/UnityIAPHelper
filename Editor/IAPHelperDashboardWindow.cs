@@ -24,7 +24,7 @@ namespace Wagenheimer.IAPHelper.Editor
         private VisualElement _root;
         private ScrollView _contentContainer;
 
-        [MenuItem("Tools/Wagenheimer/IAP Helper/Dashboard", priority = 120)]
+        [MenuItem("Tools/Wagenheimer/IAP Helper/Dashboard", priority = 22)]
         [MenuItem("Window/Wagenheimer/IAP Helper/Dashboard", priority = 210)]
         public static void OpenDashboard()
         {

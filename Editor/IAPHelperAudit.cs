@@ -57,7 +57,7 @@ namespace Wagenheimer.IAPHelper.Editor
     /// </remarks>
     public static class IAPHelperAudit
     {
-        [MenuItem("Tools/Wagenheimer/IAP Helper/Verify Setup...", priority = 121)]
+        [MenuItem("Tools/Wagenheimer/IAP Helper/Verify Setup...", priority = 23)]
         public static void OpenWindow()
         {
             IAPHelperDashboardWindow.OpenAuditTab();

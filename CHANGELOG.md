@@ -48,6 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- menu: the package's items now sit on a fixed alphabetical slot under **Tools ▸ Wagenheimer** (Package Hub first, Check for Updates last); internal order unchanged
+
 ### Added
 - `IAPBootstrap.Ensure(productIds, prefabResourcePath)`: creates and initializes the shared `IAPHelper`
   from code (serialized Resources prefab first, programmatic non-consumable catalog as fallback), for
