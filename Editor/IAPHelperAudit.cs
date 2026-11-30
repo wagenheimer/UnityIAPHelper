@@ -98,7 +98,13 @@ namespace Wagenheimer.IAPHelper.Editor
             AuditProductIdCrossReference(results, formInstances, buttonInstances, effectiveCatalogIds);
             AuditSourceWiring(results, csFiles, helperInstances);
             AuditErrorDialogWiring(results, csFiles, formInstances);
-            AuditRestoreFlow(results, csFiles, formInstances, FindAllComponents<UI.IAPRestoreButton>());
+            var restoreButtons = FindAllComponents<UI.IAPRestoreButton>();
+            AuditRestoreFlow(results, csFiles, formInstances, restoreButtons);
+            IAPEventWiringCheck.Audit(results,
+                formInstances.Select(f => (Component)f.Component)
+                    .Concat(buttonInstances.Select(b => (Component)b.Component))
+                    .Concat(restoreButtons.Select(r => (Component)r.Component))
+                    .Concat(helperInstances.Select(h => (Component)h.Component)));
             AuditPackageVersion(results);
             AuditLegacyCodeless(results, csFiles);
             AuditLocalization(results);

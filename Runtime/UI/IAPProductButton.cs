@@ -159,7 +159,7 @@ namespace Wagenheimer.IAPHelper.UI
             if (helper != null)
             {
                 helper.OnInitialized += RefreshUI;
-                helper.OnProductsFetched += _ => RefreshUI();
+                helper.OnProductsFetched += OnProductsFetched;
                 helper.OnEntitlementGranted += OnEntitlementGranted;
             }
         }
@@ -173,10 +173,14 @@ namespace Wagenheimer.IAPHelper.UI
             if (helper != null)
             {
                 helper.OnInitialized -= RefreshUI;
-                helper.OnProductsFetched -= _ => RefreshUI();
+                helper.OnProductsFetched -= OnProductsFetched;
                 helper.OnEntitlementGranted -= OnEntitlementGranted;
             }
         }
+
+        // A named handler, not a lambda: a lambda can't be unsubscribed, so every OnEnable used to add one more
+        // listener that kept calling RefreshUI on this button after it was destroyed (MissingReferenceException).
+        private void OnProductsFetched(System.Collections.Generic.List<UnityEngine.Purchasing.Product> _) => RefreshUI();
 
         private void OnEntitlementGranted(string grantedId)
         {
