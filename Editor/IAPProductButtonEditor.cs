@@ -1,135 +1,280 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
+
 using UnityEditor;
 using UnityEditor.UIElements;
+
 using UnityEngine;
 using UnityEngine.UIElements;
-using Wagenheimer.IAPHelper.UI;
+
+// The namespaced type, not the global alias: the editor then covers both (editorForChildClasses).
+using ProductButton = Wagenheimer.IAPHelper.UI.IAPProductButton;
 
 namespace Wagenheimer.IAPHelper.Editor
 {
     /// <summary>
-    /// Custom UI Toolkit Inspector for <see cref="IAPProductButton"/>.
-    /// Provides product catalog ID dropdown, binding status check badges, and 1-click Auto-Resolve.
+    /// UI Toolkit Inspector for <see cref="IAPProductButton"/>: catalog product picker with store ids and type,
+    /// live binding status, owned-state explanation with an I2 Localization preview of the owned text, and a
+    /// Play Mode card with the live store state and a test purchase.
     /// </summary>
-    [CustomEditor(typeof(IAPProductButton), true)]
+    [CustomEditor(typeof(ProductButton), true)]
     public class IAPProductButtonEditor : UnityEditor.Editor
     {
+        private const string CustomIdOption = "[Custom ID...]";
+
+        // The I2 term IAP Helper seeds for "already purchased"; offered when ownedText is plain text.
+        private const string SuggestedOwnedTerm = "purchased";
+
+        private ProductButton Comp => (ProductButton)target;
+
         public override VisualElement CreateInspectorGUI()
         {
             var root = new VisualElement();
             IAPHelperUIStyle.Apply(root);
 
-            var comp = (IAPProductButton)target;
-
-            // 1. Product Selection Card
-            var prodCard = IAPHelperUIStyle.CreateCard("🎯 Product Selection", "Assign the catalog Product ID to bind to this purchase button.");
-
-            var availableIds = GetAvailableCatalogProductIds();
-            var idProp = serializedObject.FindProperty("productId");
-
-            if (availableIds.Count > 0)
-            {
-                int currentIndex = availableIds.IndexOf(idProp.stringValue);
-                var options = new List<string>(availableIds);
-                options.Add("[Custom ID...]");
-
-                int selectedIdx = currentIndex >= 0 ? currentIndex : options.Count - 1;
-                var dropdown = new PopupField<string>("Catalog Product", options, selectedIdx);
-                dropdown.RegisterValueChangedCallback(evt =>
-                {
-                    if (evt.newValue != "[Custom ID...]")
-                    {
-                        idProp.stringValue = evt.newValue;
-                        serializedObject.ApplyModifiedProperties();
-                    }
-                });
-                prodCard.Add(dropdown);
-            }
-
-            prodCard.Add(new PropertyField(idProp, "Product ID"));
-            root.Add(prodCard);
-
-            // 2. UI Bindings Card
-            var bindCard = IAPHelperUIStyle.CreateCard("🔗 UI Component Bindings", "Visual elements dynamically updated with catalog price, title, and owned state.");
-
-            var resolveBtn = new Button(() =>
-            {
-                comp.AutoResolveComponents();
-                EditorUtility.SetDirty(comp);
-                serializedObject.Update();
-            });
-            IAPHelperUIStyle.ApplyIconText(resolveBtn, "✨ Auto-Resolve Components");
-            resolveBtn.AddToClassList("iap-toolbar-btn");
-            resolveBtn.style.alignSelf = Align.FlexStart;
-            resolveBtn.style.marginBottom = 8;
-            bindCard.Add(resolveBtn);
-
-            // Status Badges Row
-            var statusBox = new VisualElement { style = { marginBottom = 8 } };
-            statusBox.Add(CreateBindingStatusRow("Buy Button (Required)", comp.buttonBuy != null, true));
-            statusBox.Add(CreateBindingStatusRow("Price Label (Required)", comp.labelPrice != null, true));
-            statusBox.Add(CreateBindingStatusRow("Title Label (Optional)", comp.labelTitle != null, false));
-            statusBox.Add(CreateBindingStatusRow("Loading Indicator (Optional)", comp.loadingIndicator != null, false));
-            statusBox.Add(CreateBindingStatusRow("Owned Badge (Optional)", comp.ownedBadge != null, false));
-            bindCard.Add(statusBox);
-
-            bindCard.Add(new PropertyField(serializedObject.FindProperty("buttonBuy")));
-            bindCard.Add(new PropertyField(serializedObject.FindProperty("labelPrice")));
-            bindCard.Add(new PropertyField(serializedObject.FindProperty("labelTitle")));
-            bindCard.Add(new PropertyField(serializedObject.FindProperty("labelDescription")));
-            bindCard.Add(new PropertyField(serializedObject.FindProperty("imageIcon")));
-            bindCard.Add(new PropertyField(serializedObject.FindProperty("ownedBadge")));
-            bindCard.Add(new PropertyField(serializedObject.FindProperty("loadingIndicator")));
-            root.Add(bindCard);
-
-            // 3. Owned State Behavior Card
-            var ownedCard = IAPHelperUIStyle.CreateCard("🛡️ Owned State Behavior", "How the UI changes once the product is acquired.");
-            ownedCard.Add(new PropertyField(serializedObject.FindProperty("ownedStateBehavior")));
-            ownedCard.Add(new PropertyField(serializedObject.FindProperty("ownedText")));
-            root.Add(ownedCard);
-
-            // 4. Events Card
-            var eventsCard = IAPHelperUIStyle.CreateCard("⚡ Button Events");
-            eventsCard.Add(new PropertyField(serializedObject.FindProperty("onPurchaseSuccess")));
-            eventsCard.Add(new PropertyField(serializedObject.FindProperty("onPurchaseFailed")));
-            root.Add(eventsCard);
-
+            root.Add(BuildProductCard(root));
+            root.Add(BuildBindingsCard(root));
+            root.Add(BuildOwnedCard(root));
+            root.Add(IAPInspectorUtil.CreateRuntimeCard(root, "Live store state for this product.", RuntimeKey, FillRuntime));
+            root.Add(BuildEventsCard());
             return root;
         }
 
-        private VisualElement CreateBindingStatusRow(string label, bool isBound, bool required)
+        #region Product
+
+        private VisualElement BuildProductCard(VisualElement root)
         {
-            var row = new VisualElement { style = { flexDirection = FlexDirection.Row, justifyContent = Justify.SpaceBetween, alignItems = Align.Center, marginBottom = 2 } };
-            var text = new Label(label) { style = { fontSize = 11 } };
-            row.Add(text);
+            var card = IAPHelperUIStyle.CreateCard("🎯 Product", "The catalog product this button sells. Price, title and owned state come from it.");
+            var idProp = serializedObject.FindProperty(nameof(ProductButton.productId));
 
-            string badgeText = isBound ? "✓ Bound" : (required ? "✕ Missing" : "– Unset");
-            string badgeSeverity = isBound ? "pass" : (required ? "fail" : "info");
-            var badge = IAPHelperUIStyle.CreateBadge(badgeText, badgeSeverity);
-            row.Add(badge);
+            var pickerHost = new VisualElement();
+            card.Add(pickerHost);
+            card.Add(new PropertyField(idProp, "Product ID"));
 
-            return row;
-        }
+            var info = new VisualElement { style = { marginTop = 6 } };
+            card.Add(info);
 
-        private List<string> GetAvailableCatalogProductIds()
-        {
-    #if UNITY_2022_2_OR_NEWER
-        var helper = UnityEngine.Object.FindAnyObjectByType<IAPHelper>();
-#else
-        var helper = UnityEngine.Object.FindObjectOfType<IAPHelper>();
-#endif
-            if (helper != null && helper.products != null)
+            void Refresh()
             {
-                return helper.products
-                    .Where(p => !string.IsNullOrEmpty(p.id))
-                    .Select(p => p.id)
-                    .Distinct()
-                    .ToList();
+                serializedObject.Update();
+                BuildPicker(pickerHost, idProp);
+                FillProductInfo(info, idProp.stringValue);
             }
 
-            return new List<string>();
+            Refresh();
+            root.TrackPropertyValue(idProp, _ => Refresh());
+            return card;
         }
+
+        private void BuildPicker(VisualElement host, SerializedProperty idProp)
+        {
+            host.Clear();
+            var helper = IAPCatalogLookup.Find(out _);
+            var ids = helper?.products?.Where(p => p != null && !string.IsNullOrEmpty(p.id)).Select(p => p.id).Distinct().ToList()
+                      ?? new List<string>();
+            if (ids.Count == 0) return;
+
+            var options = new List<string>(ids) { CustomIdOption };
+            int index = ids.IndexOf(idProp.stringValue);
+            var dropdown = new PopupField<string>("Catalog Product", options, index >= 0 ? index : options.Count - 1);
+            dropdown.RegisterValueChangedCallback(evt =>
+            {
+                if (evt.newValue == CustomIdOption) return;
+                idProp.stringValue = evt.newValue;
+                serializedObject.ApplyModifiedProperties();
+            });
+            host.Add(dropdown);
+        }
+
+        private static void FillProductInfo(VisualElement info, string productId)
+        {
+            info.Clear();
+            var product = IAPCatalogLookup.FindProduct(productId, out var helper, out var location);
+
+            if (helper == null)
+            {
+                info.Add(IAPHelperUIStyle.CreateCallout(
+                    "No IAPHelper found in the open scenes or in a project prefab, so the product can't be checked. " +
+                    "Add the IAPHelper component to your bootstrap/Main prefab.", "warn"));
+                info.Add(IAPInspectorUtil.ToolbarButton("↻ Search again", () => { IAPCatalogLookup.Invalidate(); FillProductInfo(info, productId); }));
+                return;
+            }
+
+            if (string.IsNullOrEmpty(productId) || product == null)
+            {
+                info.Add(IAPHelperUIStyle.CreateCallout(
+                    string.IsNullOrEmpty(productId)
+                        ? "No product selected: the button can't buy anything."
+                        : $"\"{productId}\" is not in the catalog of {location}. The purchase will fail with ProductUnavailable.", "warn"));
+                return;
+            }
+
+            var header = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center, marginBottom = 4 } };
+            header.Add(IAPHelperUIStyle.CreateBadge("✓ In catalog", "pass"));
+            var typeBadge = IAPHelperUIStyle.CreateProductTypeBadge(product.type);
+            typeBadge.style.marginLeft = 4;
+            header.Add(typeBadge);
+            info.Add(header);
+
+            info.Add(IAPInspectorUtil.KeyValue("Apple App Store", StoreId(product.appleId, product.id)));
+            info.Add(IAPInspectorUtil.KeyValue("Google Play", StoreId(product.googlePlayId, product.id)));
+            info.Add(IAPInspectorUtil.KeyValue("Amazon", StoreId(product.amazonId, product.id)));
+            if (!string.IsNullOrEmpty(product.priceFallback))
+                info.Add(IAPInspectorUtil.KeyValue("Editor/offline price", product.priceFallback));
+            info.Add(new Label($"Catalog: {location}") { style = { fontSize = 10, opacity = 0.6f, marginTop = 2, whiteSpace = WhiteSpace.Normal } });
+
+            if (product.type == UnityEngine.Purchasing.ProductType.Consumable)
+                info.Add(IAPHelperUIStyle.CreateCallout("Consumable: it is never \"owned\", so the Owned State settings below don't apply.", "info"));
+        }
+
+        private static string StoreId(string storeId, string id) => string.IsNullOrEmpty(storeId) ? $"{id}  (same as id)" : storeId;
+
+        #endregion
+
+        #region Bindings
+
+        private VisualElement BuildBindingsCard(VisualElement root)
+        {
+            var card = IAPHelperUIStyle.CreateCard("🔗 UI Bindings",
+                "Filled in at runtime from the catalog. Unassigned fields are auto-resolved from children on Awake.");
+
+            card.Add(IAPInspectorUtil.ToolbarButton("✨ Auto-Resolve Now", () =>
+            {
+                Undo.RecordObject(Comp, "Auto-Resolve IAP Bindings");
+                Comp.AutoResolveComponents();
+                EditorUtility.SetDirty(Comp);
+                serializedObject.Update();
+            }));
+
+            var rows = new (IAPStatusRow Row, System.Func<bool> IsSet)[]
+            {
+                (new IAPStatusRow("Buy Button", true, "Starts the purchase when clicked. No OnClick entry is needed."), () => Comp.buttonBuy != null),
+                (new IAPStatusRow("Price Label", true, "Shows the store's localized price, or the owned text once bought."), () => Comp.labelPrice != null),
+                (new IAPStatusRow("Title Label", false, "Store title of the product."), () => Comp.labelTitle != null),
+                (new IAPStatusRow("Description Label", false, "Store description of the product."), () => Comp.labelDescription != null),
+                (new IAPStatusRow("Owned Badge", false, "Active only while the product is owned."), () => Comp.ownedBadge != null),
+                (new IAPStatusRow("Loading Indicator", false, "CanvasGroup shown while the purchase runs."), () => Comp.loadingIndicator != null),
+            };
+
+            var status = new VisualElement { style = { marginTop = 6, marginBottom = 6 } };
+            foreach (var r in rows) status.Add(r.Row);
+            card.Add(status);
+
+            var clickWarning = new VisualElement();
+            card.Add(clickWarning);
+
+            void Refresh()
+            {
+                foreach (var r in rows) r.Row.Set(r.IsSet());
+
+                clickWarning.Clear();
+                int clicks = IAPInspectorUtil.PersistentClickCount(Comp.buttonBuy);
+                if (clicks > 0)
+                    clickWarning.Add(IAPHelperUIStyle.CreateCallout(
+                        $"The Buy Button also has {clicks} OnClick entr{(clicks == 1 ? "y" : "ies")} in the Inspector. They run on every tap, " +
+                        "next to the purchase this component starts: remove them unless that is intended.", "warn"));
+            }
+
+            Refresh();
+            root.TrackSerializedObjectValue(serializedObject, _ => Refresh());
+
+            foreach (var field in new[] { "buttonBuy", "labelPrice", "labelTitle", "labelDescription", "imageIcon", "ownedBadge", "loadingIndicator" })
+                card.Add(new PropertyField(serializedObject.FindProperty(field)));
+
+            return card;
+        }
+
+        #endregion
+
+        #region Owned state
+
+        private VisualElement BuildOwnedCard(VisualElement root)
+        {
+            var card = IAPHelperUIStyle.CreateCard("🛡️ Owned State", "What the button does once a non-consumable or subscription is owned.");
+            var behaviorProp = serializedObject.FindProperty(nameof(ProductButton.ownedStateBehavior));
+            var textProp = serializedObject.FindProperty(nameof(ProductButton.ownedText));
+
+            card.Add(new PropertyField(behaviorProp, "When Owned"));
+            var behaviorNote = new VisualElement();
+            card.Add(behaviorNote);
+
+            card.Add(new PropertyField(textProp, "Owned Text (text or I2 term)"));
+            var preview = new IAPTermPreview(SuggestedOwnedTerm, term =>
+            {
+                textProp.stringValue = term;
+                serializedObject.ApplyModifiedProperties();
+            });
+            card.Add(preview);
+
+            void Refresh()
+            {
+                serializedObject.Update();
+                var behavior = (ProductButton.OwnedBehavior)behaviorProp.enumValueIndex;
+                behaviorNote.Clear();
+                behaviorNote.Add(IAPHelperUIStyle.CreateCallout(Describe(behavior), "info"));
+
+                bool textVisible = behavior != ProductButton.OwnedBehavior.HideGameObject;
+                preview.style.display = textVisible ? DisplayStyle.Flex : DisplayStyle.None;
+                preview.Refresh(textProp.stringValue);
+            }
+
+            Refresh();
+            root.TrackPropertyValue(behaviorProp, _ => Refresh());
+            root.TrackPropertyValue(textProp, _ => Refresh());
+            return card;
+        }
+
+        private static string Describe(ProductButton.OwnedBehavior behavior) => behavior switch
+        {
+            ProductButton.OwnedBehavior.DisableButton => "The button stays visible but can't be clicked; the price label shows the owned text.",
+            ProductButton.OwnedBehavior.HideButton => "Only the Buy Button is hidden; the rest of this object (and the price label) stays visible.",
+            ProductButton.OwnedBehavior.HideGameObject => "This whole object is hidden once owned, so the owned text is never seen. Good for offers that make no sense after buying.",
+            _ => "Nothing changes: the button can still be clicked (the store answers \"already owned\" and the grant runs again)."
+        };
+
+        #endregion
+
+        #region Runtime & events
+
+        private string RuntimeKey()
+        {
+            var helper = IAPHelper.Instance;
+            return helper == null
+                ? "none"
+                : $"{helper.IsConnected}|{helper.IsStoreReady}|{helper.GetPrice(Comp.productId)}|{helper.HasPurchased(Comp.productId)}|{Comp.OwnedLabel}";
+        }
+
+        private void FillRuntime(VisualElement body)
+        {
+            var helper = IAPHelper.Instance;
+            if (helper == null)
+            {
+                body.Add(IAPHelperUIStyle.CreateCallout("No IAPHelper instance is running.", "warn"));
+                return;
+            }
+
+            var id = Comp.productId;
+            body.Add(IAPInspectorUtil.KeyValue("Store", helper.IsStoreReady ? "Ready" : helper.IsConnected ? "Loading products" : "Not connected",
+                helper.IsStoreReady ? "pass" : "warn"));
+            body.Add(IAPInspectorUtil.KeyValue("Price", string.IsNullOrEmpty(helper.GetPrice(id)) ? "—" : helper.GetPrice(id)));
+            body.Add(IAPInspectorUtil.KeyValue("Owned", helper.HasPurchased(id) ? "Yes" : "No", helper.HasPurchased(id) ? "pass" : "info"));
+            body.Add(IAPInspectorUtil.KeyValue("Owned text shows", Comp.OwnedLabel));
+
+            var actions = new VisualElement { style = { flexDirection = FlexDirection.Row } };
+            actions.Add(IAPInspectorUtil.ToolbarButton("🛒 Buy Now (test)", Comp.BuyNow));
+            actions.Add(IAPInspectorUtil.ToolbarButton("↻ Refresh UI", Comp.RefreshUI));
+            body.Add(actions);
+        }
+
+        private VisualElement BuildEventsCard()
+        {
+            var card = IAPHelperUIStyle.CreateCard("⚡ Events",
+                "Grant the content in IAPHelper's product events (they also run on restore). Use these for UI only: close the dialog, play a sound.");
+            card.Add(new PropertyField(serializedObject.FindProperty(nameof(ProductButton.onPurchaseSuccess)), "On Purchase Success (also when already owned)"));
+            card.Add(new PropertyField(serializedObject.FindProperty(nameof(ProductButton.onPurchaseFailed)), "On Purchase Failed (string = reason)"));
+            return card;
+        }
+
+        #endregion
     }
 }

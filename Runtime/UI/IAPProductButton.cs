@@ -58,7 +58,8 @@ namespace Wagenheimer.IAPHelper.UI
         [Tooltip("Action taken when the player already owns this non-consumable product.")]
         public OwnedBehavior ownedStateBehavior = OwnedBehavior.DisableButton;
 
-        [Tooltip("Text assigned to labelPrice or button when owned (if behavior keeps button visible).")]
+        [Tooltip("Shown in labelPrice once owned (when the behavior keeps it visible). An I2 Localization term key " +
+                 "(or a key BaseIAPForm.LocalizationResolver knows) is translated; anything else is shown as typed.")]
         public string ownedText = "Owned";
 
         [Header("Events")]
@@ -220,7 +221,7 @@ namespace Wagenheimer.IAPHelper.UI
             {
                 if (isOwned && !string.IsNullOrEmpty(ownedText))
                 {
-                    labelPrice.text = ownedText;
+                    labelPrice.text = OwnedLabel;
                 }
                 else
                 {
@@ -248,6 +249,9 @@ namespace Wagenheimer.IAPHelper.UI
                 gameObject.SetActive(true);
             }
         }
+
+        /// <summary><see cref="ownedText"/> translated when it is a localization term, as typed otherwise.</summary>
+        public string OwnedLabel => BaseIAPForm.TryTranslate(ownedText) ?? ownedText;
 
         private void ApplyOwnedBehavior()
         {

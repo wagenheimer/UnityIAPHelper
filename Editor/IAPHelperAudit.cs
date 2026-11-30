@@ -1188,6 +1188,57 @@ namespace Wagenheimer.IAPHelper.Editor
             return false;
         }
 
+        /// <summary>
+        /// Every language's text for <paramref name="term"/> in the first I2 source that has it (empty when the term
+        /// or I2 is missing). Used by the component inspectors to preview what a localized field will show.
+        /// </summary>
+        public static List<(string Language, string Text)> GetTranslations(string term)
+        {
+            var result = new List<(string, string)>();
+            if (string.IsNullOrEmpty(term)) return result;
+
+            var sources = Sources();
+            if (sources == null) return result;
+
+            foreach (var source in sources)
+            {
+                var termData = _getTermData.Invoke(source, new object[] { term, false });
+                if (termData == null) continue;
+
+                var texts = _termLanguages.GetValue(termData) as string[] ?? Array.Empty<string>();
+                var languages = source.GetType().GetField("mLanguages", BindingFlags.Public | BindingFlags.Instance)?.GetValue(source) as IList;
+                for (int i = 0; i < texts.Length; i++)
+                {
+                    var language = languages != null && i < languages.Count ? LanguageName(languages[i]) : $"#{i}";
+                    result.Add((language, texts[i]));
+                }
+
+                break;
+            }
+
+            return result;
+        }
+
+        /// <summary>I2's current language (what the game shows right now), or null.</summary>
+        public static string CurrentLanguage
+        {
+            get
+            {
+                Resolve();
+                try
+                {
+                    return _locManager?.GetProperty("CurrentLanguage", BindingFlags.Public | BindingFlags.Static)?.GetValue(null) as string;
+                }
+                catch
+                {
+                    return null;
+                }
+            }
+        }
+
+        private static string LanguageName(object languageData) =>
+            languageData?.GetType().GetField("Name", BindingFlags.Public | BindingFlags.Instance)?.GetValue(languageData) as string ?? "?";
+
         /// <summary>The IAPHelper terms that do not exist in the project's I2 source (empty when I2 isn't installed).</summary>
         public static List<string> MissingKeys()
         {

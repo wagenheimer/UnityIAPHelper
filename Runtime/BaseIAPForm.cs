@@ -456,74 +456,85 @@ namespace Wagenheimer.IAPHelper
 
         protected static string Translate(string key)
         {
+            var text = TryTranslate(key);
+            if (!string.IsNullOrEmpty(text))
+            {
+                IAPLog.Info($"[BaseIAPForm] Translate('{key}') = '{text}'");
+                return text;
+            }
+
+            IAPLog.Warning($"[BaseIAPForm] No translation for '{key}' (set BaseIAPForm.LocalizationResolver or add the term to I2 Localization): showing the raw key.");
+            return key;
+        }
+
+        /// <summary>
+        /// The translation of <paramref name="key"/> through <see cref="LocalizationResolver"/>, then I2 Localization
+        /// (found by reflection in any loaded assembly); null when neither knows the key. Used by the IAP UI components
+        /// so a field can hold either an I2 term key or plain text: plain text simply has no translation.
+        /// </summary>
+        public static string TryTranslate(string key)
+        {
+            if (string.IsNullOrEmpty(key))
+                return null;
+
             if (LocalizationResolver != null)
             {
-                string custom = null;
                 try
                 {
-                    custom = LocalizationResolver(key);
+                    var custom = LocalizationResolver(key);
+                    if (!string.IsNullOrEmpty(custom))
+                        return custom;
                 }
                 catch (Exception ex)
                 {
                     IAPLog.Error($"[BaseIAPForm] LocalizationResolver threw for '{key}': {ex.Message}");
                 }
-
-                if (!string.IsNullOrEmpty(custom))
-                {
-                    IAPLog.Info($"[BaseIAPForm] Translate('{key}') = '{custom}' (via LocalizationResolver)");
-                    return custom;
-                }
-
-                IAPLog.Warning($"[BaseIAPForm] LocalizationResolver returned nothing for '{key}', trying I2 reflection.");
             }
-            else
-            {
-                IAPLog.Info($"[BaseIAPForm] LocalizationResolver is not set; trying I2 reflection for '{key}'.");
-            }
+
+            var method = I2TranslationMethod();
+            if (method == null)
+                return null;
 
             try
             {
-                var locType = Type.GetType("I2.Loc.LocalizationManager, Assembly-CSharp");
-                if (locType != null)
-                {
-                    // I2's GetTranslation has optional parameters, so an exact (string) signature lookup
-                    // fails: find it by name and fill the optional ones with their defaults.
-                    var method = FindTranslationMethod(locType, "GetTranslation")
-                              ?? FindTranslationMethod(locType, "GetTermTranslation");
-                    if (method != null)
-                    {
-                        var parameters = method.GetParameters();
-                        var args = new object[parameters.Length];
-                        args[0] = key;
-                        for (int i = 1; i < args.Length; i++)
-                            args[i] = Type.Missing;
+                // I2's GetTranslation has optional parameters: fill them with their defaults.
+                var args = new object[method.GetParameters().Length];
+                args[0] = key;
+                for (int i = 1; i < args.Length; i++)
+                    args[i] = Type.Missing;
 
-                        var res = method.Invoke(null, BindingFlags.Default, null, args, null) as string;
-                        if (!string.IsNullOrEmpty(res))
-                        {
-                            IAPLog.Info($"[BaseIAPForm] Translate('{key}') = '{res}' (via I2 reflection)");
-                            return res;
-                        }
-
-                        IAPLog.Warning($"[BaseIAPForm] I2 returned an empty translation for '{key}'.");
-                    }
-                    else
-                    {
-                        IAPLog.Warning("[BaseIAPForm] I2 LocalizationManager found, but no GetTranslation/GetTermTranslation(string, ...) method.");
-                    }
-                }
-                else
-                {
-                    IAPLog.Warning("[BaseIAPForm] I2 LocalizationManager type not found in Assembly-CSharp (it may live in another assembly): set BaseIAPForm.LocalizationResolver.");
-                }
+                var text = method.Invoke(null, BindingFlags.Default, null, args, null) as string;
+                return string.IsNullOrEmpty(text) ? null : text;
             }
             catch (Exception ex)
             {
-                IAPLog.Error($"[BaseIAPForm] I2 reflection failed for '{key}': {ex.Message}");
+                IAPLog.Error($"[BaseIAPForm] I2 translation failed for '{key}': {ex.Message}");
+                return null;
+            }
+        }
+
+        private static MethodInfo _i2Translate;
+        private static bool _i2Resolved;
+
+        // I2 can live in Assembly-CSharp, Assembly-CSharp-firstpass or its own asmdef, so every loaded assembly is searched once.
+        private static MethodInfo I2TranslationMethod()
+        {
+            if (_i2Resolved)
+                return _i2Translate;
+
+            _i2Resolved = true;
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                var locType = assembly.GetType("I2.Loc.LocalizationManager");
+                if (locType == null)
+                    continue;
+
+                _i2Translate = FindTranslationMethod(locType, "GetTranslation")
+                               ?? FindTranslationMethod(locType, "GetTermTranslation");
+                break;
             }
 
-            IAPLog.Warning($"[BaseIAPForm] No translation for '{key}': showing the raw key.");
-            return key;
+            return _i2Translate;
         }
 
         private static MethodInfo FindTranslationMethod(Type type, string name)

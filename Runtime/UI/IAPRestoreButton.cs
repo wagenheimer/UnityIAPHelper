@@ -187,19 +187,8 @@ namespace Wagenheimer.IAPHelper.UI
             }
         }
 
-        /// <summary>Localizes a message through <see cref="BaseIAPForm.LocalizationResolver"/> when available.</summary>
-        private static string Localized(string key, string fallback)
-        {
-            try
-            {
-                var value = BaseIAPForm.LocalizationResolver?.Invoke(key);
-                return string.IsNullOrEmpty(value) ? fallback : value;
-            }
-            catch
-            {
-                return fallback;
-            }
-        }
+        /// <summary>The term's translation (LocalizationResolver, then I2 Localization), or the fallback text.</summary>
+        private static string Localized(string key, string fallback) => BaseIAPForm.TryTranslate(key) ?? fallback;
 
         private void SetLoadingState(bool loading)
         {
