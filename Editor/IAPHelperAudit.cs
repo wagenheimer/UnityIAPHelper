@@ -100,6 +100,7 @@ namespace Wagenheimer.IAPHelper.Editor
             AuditErrorDialogWiring(results, csFiles, formInstances);
             AuditRestoreFlow(results, csFiles, formInstances, FindAllComponents<UI.IAPRestoreButton>());
             AuditPackageVersion(results);
+            AuditLegacyCodeless(results, csFiles);
             AuditLocalization(results);
 
             AttachPrompts(results);
@@ -675,6 +676,70 @@ namespace Wagenheimer.IAPHelper.Editor
                 }
             }
             return false;
+        }
+
+        /// <summary>
+        /// Unity's Codeless IAP (IAPButton, IAPListener, CodelessIAPStoreListener) next to IAPHelper: its
+        /// auto-initialization opens a second store connection, and its API is obsolete in IAP v5.
+        /// </summary>
+        private static void AuditLegacyCodeless(List<AuditResult> results, List<string> csFiles)
+        {
+            const string category = "Legacy Codeless IAP";
+            var scripts = IAPLegacyCodelessCheck.FindCodelessScripts(csFiles);
+            var assets = IAPLegacyCodelessCheck.FindCodelessComponentAssets();
+            var autoInit = IAPLegacyCodelessCheck.IsAutoInitEnabled();
+
+            if (autoInit)
+            {
+                results.Add(new AuditResult
+                {
+                    Category = category,
+                    Title = "Codeless IAP auto-initializes next to IAPHelper",
+                    Severity = AuditSeverity.Fail,
+                    Detail = $"{IAPLegacyCodelessCheck.CatalogPath} has enableCodelessAutoInitialization = true, so Unity opens its own " +
+                             "store connection at startup in addition to IAPHelper's. Purchases and restores can be processed twice or by the wrong listener.",
+                    FixHint = scripts.Count + assets.Count == 0
+                        ? "Tools > Wagenheimer > IAP Helper > Disable Codeless Auto-Initialization (also done automatically on the next editor start)."
+                        : "Move the Codeless code and components listed here to IAPHelper, then Tools > Wagenheimer > IAP Helper > Disable Codeless Auto-Initialization."
+                });
+            }
+
+            if (scripts.Count > 0)
+            {
+                results.Add(new AuditResult
+                {
+                    Category = category,
+                    Title = $"{scripts.Count} script(s) still use the obsolete Codeless API",
+                    Severity = AuditSeverity.Warning,
+                    Detail = "IAPButton / IAPListener / CodelessIAPStoreListener are obsolete in IAP v5 (CS0618) and bypass IAPHelper:\n" +
+                             string.Join("\n", scripts.Select(s => "  " + s)),
+                    FixHint = "Replace them with IAPHelper: IAPHelper.Instance.PurchaseAsync(id, onGranted) to buy, GetPrice(id) / OnProductsFetched " +
+                              "for prices, RestorePurchases(...) to restore; on prefabs use IAPProductButton / IAPRestoreButton."
+                });
+            }
+
+            if (assets.Count > 0)
+            {
+                results.Add(new AuditResult
+                {
+                    Category = category,
+                    Title = $"{assets.Count} prefab(s)/scene(s) still have an IAPButton or IAPListener component",
+                    Severity = AuditSeverity.Warning,
+                    Detail = string.Join("\n", assets.Select(a => "  " + a)),
+                    FixHint = "Replace each IAPButton with an IAPProductButton (same productId) and remove IAPListener; wire purchase events to IAPHelper."
+                });
+            }
+
+            if (!autoInit && scripts.Count == 0 && assets.Count == 0)
+            {
+                results.Add(new AuditResult
+                {
+                    Category = category,
+                    Title = "No Codeless IAP left in the project",
+                    Severity = AuditSeverity.Pass,
+                    Detail = "IAPHelper is the only store connection."
+                });
+            }
         }
 
         private static void AuditPackageVersion(List<AuditResult> results)
