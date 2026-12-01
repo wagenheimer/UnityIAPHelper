@@ -86,10 +86,13 @@ namespace Wagenheimer.IAPHelper.Editor
             var helperInstances = FindAllComponents<IAPHelper>();
             var formInstances = FindAllComponents<BaseIAPForm>();
             var buttonInstances = FindAllComponents<UI.IAPProductButton>();
+            // Presence checks ("is a restore wired anywhere?", "is Codeless IAP in the project?") read every script;
+            // findings that point at one file to fix read only the project's own code (Project Settings → Wagenheimer → Scan Scope).
             var csFiles = SafeGetAllScripts();
+            var ownedFiles = csFiles.Where(f => ScanScopeBridge.IsOwned(ToProjectRelativePath(f))).ToList();
 
-            var runtimeAddComponentSites = FindRuntimeAddComponentSites(csFiles);
-            var explicitProductsOverrideSites = FindProductsOverrideSites(csFiles);
+            var runtimeAddComponentSites = FindRuntimeAddComponentSites(ownedFiles);
+            var explicitProductsOverrideSites = FindProductsOverrideSites(ownedFiles);
 
             var effectiveCatalogIds = AuditHelperInstances(
                 results, helperInstances, runtimeAddComponentSites, explicitProductsOverrideSites);
@@ -99,7 +102,7 @@ namespace Wagenheimer.IAPHelper.Editor
             AuditSourceWiring(results, csFiles, helperInstances);
             AuditErrorDialogWiring(results, csFiles, formInstances);
             var restoreButtons = FindAllComponents<UI.IAPRestoreButton>();
-            AuditRestoreFlow(results, csFiles, formInstances, restoreButtons);
+            AuditRestoreFlow(results, csFiles, ownedFiles, formInstances, restoreButtons);
             IAPEventWiringCheck.Audit(results,
                 formInstances.Select(f => (Component)f.Component)
                     .Concat(buttonInstances.Select(b => (Component)b.Component))
@@ -305,6 +308,23 @@ namespace Wagenheimer.IAPHelper.Editor
                     Title = "1 IAPHelper component found",
                     Severity = AuditSeverity.Pass,
                     Detail = helperInstances[0].Location
+                });
+            }
+
+            if (helperInstances.Count > 0 && runtimeAddComponentSites.Count > 0)
+            {
+                // Real incident: a bootstrap did "if (GetComponent<IAPHelper>() == null) AddComponent<IAPHelper>()" during
+                // its own Awake, before the prefab's IAPHelper was reachable. The added copy became the singleton and the
+                // prefab's helper then removed itself (older versions destroyed the whole bootstrap GameObject).
+                results.Add(new AuditResult
+                {
+                    Category = "IAPHelper",
+                    Title = "IAPHelper is both serialized and added in code",
+                    Severity = AuditSeverity.Warning,
+                    Detail = "A prefab/scene already carries IAPHelper, and code also adds one:\n" +
+                             string.Join("\n", runtimeAddComponentSites.Select(s => $"- {s}")) +
+                             "\nTwo helpers start in the same frame; whichever Awakes first wins and the serialized catalog may be ignored.",
+                    FixHint = "Remove the AddComponent<IAPHelper>() call and keep the component on the prefab (or the reverse, but not both)."
                 });
             }
 
@@ -594,6 +614,7 @@ namespace Wagenheimer.IAPHelper.Editor
         private static void AuditRestoreFlow(
             List<AuditResult> results,
             List<string> csFiles,
+            List<string> ownedFiles,
             List<FoundComponent<BaseIAPForm>> formInstances,
             List<FoundComponent<UI.IAPRestoreButton>> restoreButtons)
         {
@@ -623,7 +644,7 @@ namespace Wagenheimer.IAPHelper.Editor
 
             // A BaseIAPForm restore only calls GrantPurchasedContent + OnProductAlreadyOwned by default,
             // so a subclass that never overrides OnRestoreSuccess leaves its dialog open after a restore.
-            foreach (var file in csFiles)
+            foreach (var file in ownedFiles)
             {
                 string content;
                 try
@@ -927,6 +948,7 @@ namespace Wagenheimer.IAPHelper.Editor
 
                 for (int i = 0; i < lines.Length; i++)
                 {
+                    if (IsCommentLine(lines[i])) continue; // a removed AddComponent left as a comment is not a call site
                     if (regex.IsMatch(lines[i]))
                         hits.Add($"{ToProjectRelativePath(file)}:{i + 1}");
                 }
@@ -941,6 +963,15 @@ namespace Wagenheimer.IAPHelper.Editor
             if (normalized.StartsWith(dataPath, StringComparison.OrdinalIgnoreCase))
                 return "Assets" + normalized.Substring(dataPath.Length);
             return normalized;
+        }
+
+        internal static bool IsCommentLine(string line)
+        {
+            if (string.IsNullOrEmpty(line)) return false;
+            string trimmed = line.TrimStart();
+            return trimmed.StartsWith("//", StringComparison.Ordinal) ||
+                   trimmed.StartsWith("*", StringComparison.Ordinal) ||
+                   trimmed.StartsWith("/*", StringComparison.Ordinal);
         }
 
         private static List<string> SafeGetAllScripts()

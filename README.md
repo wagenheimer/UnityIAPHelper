@@ -229,6 +229,15 @@ Exits with code `1` if any critical failures (`AuditSeverity.Fail`) are detected
 
 ---
 
+## Scan Scope & duplicate helpers
+
+Audit findings that point at one script (`AddComponent<IAPHelper>()` call sites, `.products` overrides, forms without
+`OnRestoreSuccess`) only read the project's own code: the shared scan scope in **Project Settings → Wagenheimer → Scan
+Scope** (Package Hub 1.7+). Presence checks ("is a restore wired anywhere?", Codeless IAP) still read every script.
+
+A second `IAPHelper` logs a warning naming both GameObjects and removes only itself; its GameObject is destroyed only
+when it holds nothing but IAP components. The audit warns when a helper is both on a prefab/scene and added in code.
+
 ## License
 
 MIT © [Cezar Wagenheimer](https://github.com/wagenheimer)

@@ -247,7 +247,7 @@ namespace Wagenheimer.IAPHelper
         {
             if (Instance != null && Instance != this)
             {
-                Destroy(gameObject);
+                DiscardDuplicate();
                 return;
             }
 
@@ -263,6 +263,39 @@ namespace Wagenheimer.IAPHelper
             {
                 EnsureDebugOverlay();
             }
+        }
+
+        /// <summary>
+        /// A second helper only ever removes itself. Destroying its whole GameObject silently took down whatever else
+        /// lived there (a game's Main/bootstrap object that also did <c>AddComponent&lt;IAPHelper&gt;()</c>), so the
+        /// GameObject goes only when nothing but IAP components is on it.
+        /// </summary>
+        private void DiscardDuplicate()
+        {
+            bool hostsOtherComponents = HostsNonIAPComponents(gameObject);
+            Debug.LogWarning(
+                $"[IAPHelper] Duplicate IAPHelper on '{gameObject.name}' ignored; the active one is on '{Instance.gameObject.name}'. " +
+                (hostsOtherComponents
+                    ? "Only this component is removed because the GameObject carries other components. Remove the extra IAPHelper (or the AddComponent call that creates it)."
+                    : "Its GameObject only held IAP components, so it is destroyed."),
+                this);
+
+            if (hostsOtherComponents) Destroy(this);
+            else Destroy(gameObject);
+        }
+
+        /// <summary>True when <paramref name="go"/> carries anything besides its Transform and IAP Helper components.</summary>
+        internal static bool HostsNonIAPComponents(GameObject go)
+        {
+            foreach (var component in go.GetComponents<Component>())
+            {
+                if (component == null) continue; // missing script
+                if (component is Transform) continue;
+                string ns = component.GetType().Namespace ?? string.Empty;
+                if (ns.StartsWith(typeof(IAPHelper).Namespace ?? "\0", System.StringComparison.Ordinal)) continue;
+                return true;
+            }
+            return false;
         }
 
         private void EnsureDebugOverlay()
