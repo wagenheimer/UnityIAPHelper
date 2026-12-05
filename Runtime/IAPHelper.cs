@@ -300,6 +300,9 @@ namespace Wagenheimer.IAPHelper
 
         private void EnsureDebugOverlay()
         {
+            if (UI.DebugOverlayGate.IsStripped)
+                return;
+
 #if UNITY_2022_2_OR_NEWER
             if (GetComponent<UI.IAPDebugOverlay>() == null && FindAnyObjectByType<UI.IAPDebugOverlay>() == null)
 #else
