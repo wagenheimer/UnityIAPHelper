@@ -1025,7 +1025,9 @@ namespace Wagenheimer.IAPHelper
 
         private void RejectPurchase(string productId, string reason)
         {
-            Debug.LogError($"[IAPHelper] Purchase('{productId}') rejected: {reason}");
+            // Every rejection is "the store is not ready" (offline, Play/App Store unavailable): the player's
+            // environment, not a bug. A warning keeps it in the logs without raising a crash-reporter error.
+            Debug.LogWarning($"[IAPHelper] Purchase('{productId}') rejected: {reason}");
             OnPurchaseUnavailable?.Invoke(productId, reason);
             Raise(nameof(IAPGlobalEvents.onPurchaseFailed), () => globalEvents.onPurchaseFailed?.Invoke(reason));
         }
