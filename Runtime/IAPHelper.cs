@@ -71,6 +71,19 @@ namespace Wagenheimer.IAPHelper
         private readonly HashSet<string> _grantedProductIds = new HashSet<string>();
 
         /// <summary>
+        /// Consumable orders already granted, keyed by transaction id. A consumable can be bought many times,
+        /// so it is de-duplicated per order, never per product id. Persisted (see
+        /// <see cref="ConsumableGrantsPrefsKey"/>) so an order re-delivered after a crash between the grant and
+        /// <see cref="ConfirmPurchase"/> is not granted a second time on the next launch.
+        /// </summary>
+        private HashSet<string> _grantedConsumableOrders;
+
+        private readonly List<string> _grantedConsumableOrderList = new List<string>();
+
+        private const string ConsumableGrantsPrefsKey = "IAPHelper.GrantedConsumableOrders";
+        private const int MaxRememberedConsumableOrders = 100;
+
+        /// <summary>
         /// Orders already sent to <see cref="IStoreController.ConfirmPurchase"/> in this session. Unity IAP v5
         /// rejects the same <see cref="PendingOrder"/> a second time ("Duplicate order requested for
         /// confirmation"), which surfaced to the player as a failed purchase even though it had succeeded.
@@ -862,7 +875,7 @@ namespace Wagenheimer.IAPHelper
                 if (orders.ConfirmedOrders != null)
                 {
                     foreach (var order in orders.ConfirmedOrders)
-                        GrantEntitlementIfNeeded(GetOrderProductId(order));
+                        GrantEntitlementIfNeeded(GetOrderProductId(order), null);
                 }
 
                 // Leftover pending orders from a previous session (e.g. the app was closed/killed by the OS
@@ -874,7 +887,7 @@ namespace Wagenheimer.IAPHelper
                     foreach (var order in orders.PendingOrders)
                     {
                         var productId = GetOrderProductId(order);
-                        GrantEntitlementIfNeeded(productId);
+                        GrantEntitlementIfNeeded(productId, order);
                         ConfirmPurchase(order);
                     }
                 }
@@ -1180,7 +1193,7 @@ namespace Wagenheimer.IAPHelper
             // listening. Fixes the scenario where the purchase confirms after PurchaseAsync's timeout, or
             // after the purchase form has already been closed/destroyed (e.g. app minimized during the
             // store's native checkout).
-            GrantEntitlementIfNeeded(productId);
+            GrantEntitlementIfNeeded(productId, order);
             ConfirmPurchase(order);
 
             OnPurchasePending?.Invoke(order);
@@ -1188,18 +1201,101 @@ namespace Wagenheimer.IAPHelper
         }
 
         /// <summary>
-        /// Fires <see cref="OnEntitlementGranted"/> for <paramref name="productId"/> exactly once per
-        /// session. Called from every code path that can indicate ownership of the product: a live purchase,
-        /// a restore on boot, and a re-fetch on app resume.
+        /// Fires <see cref="OnEntitlementGranted"/> for <paramref name="productId"/>. Called from every code
+        /// path that can indicate ownership of the product: a live purchase, a restore on boot, and a re-fetch
+        /// on app resume. Non-consumables and subscriptions are granted once per session. A consumable is
+        /// granted once per <paramref name="pendingOrder"/>, and only from a pending order: a confirmed or
+        /// "already confirmed" consumable was already granted before it was confirmed.
         /// </summary>
-        private void GrantEntitlementIfNeeded(string productId)
+        private void GrantEntitlementIfNeeded(string productId, PendingOrder pendingOrder)
         {
             if (string.IsNullOrEmpty(productId) || productId == "unknown")
                 return;
 
+            if (IsConsumable(productId))
+            {
+                GrantConsumableIfNeeded(productId, pendingOrder);
+                return;
+            }
+
             if (!_grantedProductIds.Add(productId))
                 return;
 
+            DispatchGrant(productId);
+        }
+
+        private void GrantConsumableIfNeeded(string productId, PendingOrder pendingOrder)
+        {
+            if (pendingOrder == null)
+            {
+                Debug.Log($"[IAPHelper] Consumable '{productId}' was already confirmed: it was granted when it was bought, so nothing is granted now.");
+                return;
+            }
+
+            var transactionId = pendingOrder.Info?.TransactionID;
+            var orderKey = GetConfirmationKey(pendingOrder);
+            var orders = LoadGrantedConsumableOrders();
+
+            if (orders.Contains(orderKey))
+            {
+                Debug.Log($"[IAPHelper] Consumable order for '{productId}' (transaction {transactionId}) was already granted; skipping duplicate.");
+                return;
+            }
+
+            DispatchGrant(productId);
+
+            // Remembered after the grant: if the app dies in between, the order is granted again on the next
+            // launch rather than lost, so the player never pays for nothing.
+            orders.Add(orderKey);
+            if (!string.IsNullOrEmpty(transactionId))
+                RememberConsumableOrder(orderKey);
+        }
+
+        private HashSet<string> LoadGrantedConsumableOrders()
+        {
+            if (_grantedConsumableOrders != null)
+                return _grantedConsumableOrders;
+
+            _grantedConsumableOrders = new HashSet<string>();
+            var saved = PlayerPrefs.GetString(ConsumableGrantsPrefsKey, string.Empty);
+            foreach (var key in saved.Split('\n'))
+            {
+                if (string.IsNullOrEmpty(key) || !_grantedConsumableOrders.Add(key)) continue;
+                _grantedConsumableOrderList.Add(key);
+            }
+
+            return _grantedConsumableOrders;
+        }
+
+        private void RememberConsumableOrder(string orderKey)
+        {
+            _grantedConsumableOrderList.Add(orderKey);
+            if (_grantedConsumableOrderList.Count > MaxRememberedConsumableOrders)
+                _grantedConsumableOrderList.RemoveRange(0, _grantedConsumableOrderList.Count - MaxRememberedConsumableOrders);
+
+            try
+            {
+                PlayerPrefs.SetString(ConsumableGrantsPrefsKey, string.Join("\n", _grantedConsumableOrderList));
+                PlayerPrefs.Save();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[IAPHelper] Could not save the granted consumable orders: {ex.Message}");
+            }
+        }
+
+        /// <summary>True when the product is a consumable, from the fetched catalog or else the product config.</summary>
+        public bool IsConsumable(string productId)
+        {
+            var product = GetProduct(productId);
+            if (product?.definition != null)
+                return product.definition.type == ProductType.Consumable;
+
+            return GetProductConfig(productId)?.type == ProductType.Consumable;
+        }
+
+        private void DispatchGrant(string productId)
+        {
             Debug.Log($"[IAPHelper] Granting entitlement for: {productId}");
 
             // 1. Process ProductConfig triggers (PlayerPrefs fallback and per-product UnityEvent)
@@ -1300,7 +1396,7 @@ namespace Wagenheimer.IAPHelper
                     // The store already completed and confirmed this order (e.g. a re-confirm during
                     // restore/relaunch). That is ownership, not a failure - grant and report success.
                     Debug.Log($"[IAPHelper] Purchase already confirmed for '{productId}' (DuplicateTransaction) - treating as success.");
-                    GrantEntitlementIfNeeded(productId);
+                    GrantEntitlementIfNeeded(productId, null);
                     Raise(nameof(IAPGlobalEvents.onPurchaseSuccess), () => globalEvents.onPurchaseSuccess?.Invoke(productId));
                 }
                 else
@@ -1323,7 +1419,7 @@ namespace Wagenheimer.IAPHelper
                 // owns the product. Grant the entitlement and report success instead of surfacing an error.
                 var ownedProductId = GetOrderProductId(failedOrder);
                 Debug.Log($"[IAPHelper] Purchase already confirmed for '{ownedProductId}' (DuplicateTransaction) - treating as already owned.");
-                GrantEntitlementIfNeeded(ownedProductId);
+                GrantEntitlementIfNeeded(ownedProductId, null);
                 OnPurchaseConfirmed?.Invoke(failedOrder);
                 Raise(nameof(IAPGlobalEvents.onPurchaseSuccess), () => globalEvents.onPurchaseSuccess?.Invoke(ownedProductId));
                 return;
@@ -1646,6 +1742,11 @@ namespace Wagenheimer.IAPHelper
         private bool TryGetOwnershipSource(string productId, out string source)
         {
             source = null;
+
+            // A consumable is never "owned": Unity IAP keeps each confirmed consumable order in its purchase
+            // cache, and counting it blocked buying the same pack a second time in a session.
+            if (IsConsumable(productId))
+                return false;
 
             if (_storeController != null)
             {
