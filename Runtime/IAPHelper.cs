@@ -65,6 +65,14 @@ namespace Wagenheimer.IAPHelper
         private Coroutine _storeConnectRetryRoutine;
 
         /// <summary>
+        /// How long a connect or product fetch may stay unanswered. The store sometimes never calls back; without
+        /// this limit the helper stays "initializing" until the game is closed and no purchase can start.
+        /// </summary>
+        private const float StoreRequestTimeoutSeconds = 15f;
+
+        private Coroutine _storeRequestWatchdog;
+
+        /// <summary>
         /// Product IDs already granted in this session (prevents <see cref="OnEntitlementGranted"/> from
         /// firing repeatedly for the same purchase while reprocessing pending/confirmed orders).
         /// </summary>
@@ -391,6 +399,7 @@ namespace Wagenheimer.IAPHelper
 
         protected virtual void OnDestroy()
         {
+            CancelStoreRequestWatchdog();
             CancelProductFetchRetry();
             CancelStoreReconnect();
             UnregisterEvents();
@@ -485,11 +494,13 @@ namespace Wagenheimer.IAPHelper
                 }
 
                 Debug.Log("[IAPHelper] Connecting to the store...");
+                StartStoreRequestWatchdog();
                 await _storeController.Connect();
             }
             catch (Exception ex)
             {
                 _initializing = false;
+                CancelStoreRequestWatchdog();
 
                 if (ScheduleStoreReconnect())
                 {
@@ -604,6 +615,7 @@ namespace Wagenheimer.IAPHelper
         private void HandleStoreConnected()
         {
             IsConnected = true;
+            CancelStoreRequestWatchdog();
             CancelStoreReconnect();
             Debug.Log($"[IAPHelper#{GetHashCode()}] Connected to the store successfully.");
 
@@ -621,6 +633,7 @@ namespace Wagenheimer.IAPHelper
             _initializing = false;
             _fetchingProducts = false;
             _pendingProductFetch = false;
+            CancelStoreRequestWatchdog();
             CancelProductFetchRetry();
 
             // A dropped/unavailable store connection (e.g. "GooglePlayStore connection failed" on a device
@@ -739,10 +752,13 @@ namespace Wagenheimer.IAPHelper
                     }
                 }
 
+                StartStoreRequestWatchdog();
                 _storeController.FetchProducts(productDefinitions);
             }
             catch (Exception ex)
             {
+                CancelStoreRequestWatchdog();
+                _initializing = false;
                 _fetchingProducts = false;
                 Debug.LogError($"[IAPHelper] Error fetching products: {ex.Message}");
             }
@@ -755,6 +771,7 @@ namespace Wagenheimer.IAPHelper
             _initializing = false;
             _fetchingProducts = false;
             _productFetchAttempt = 0;
+            CancelStoreRequestWatchdog();
             CancelProductFetchRetry();
             // A loaded catalog proves the store connection is healthy, so the reconnect budget starts over.
             _storeConnectAttempt = 0;
@@ -783,12 +800,15 @@ namespace Wagenheimer.IAPHelper
             }
         }
 
-        private void HandleProductsFetchFailed(ProductFetchFailed failure)
+        private void HandleProductsFetchFailed(ProductFetchFailed failure) =>
+            FailProductFetch(failure?.FailureReason.ToString() ?? "Unknown");
+
+        private void FailProductFetch(string reason)
         {
             _initializing = false;
             _fetchingProducts = false;
             _pendingProductFetch = false;
-            string reason = failure?.FailureReason.ToString() ?? "Unknown";
+            CancelStoreRequestWatchdog();
 
             // A transient store failure is worth one more try before the game is told the catalog is
             // unavailable (and shows "purchase system not ready" to the player).
@@ -837,6 +857,57 @@ namespace Wagenheimer.IAPHelper
 
             StopCoroutine(_productFetchRetryRoutine);
             _productFetchRetryRoutine = null;
+        }
+
+        private void StartStoreRequestWatchdog()
+        {
+            CancelStoreRequestWatchdog();
+            if (isActiveAndEnabled)
+                _storeRequestWatchdog = StartCoroutine(WatchStoreRequest());
+        }
+
+        private void CancelStoreRequestWatchdog()
+        {
+            if (_storeRequestWatchdog == null) return;
+
+            StopCoroutine(_storeRequestWatchdog);
+            _storeRequestWatchdog = null;
+        }
+
+        /// <summary>Treats an unanswered connect or product fetch as a failure, so it is retried or reported.</summary>
+        private IEnumerator WatchStoreRequest()
+        {
+            yield return new WaitForSecondsRealtime(StoreRequestTimeoutSeconds);
+            _storeRequestWatchdog = null;
+
+            if (_fetchingProducts)
+            {
+                if (IsInitialized)
+                {
+                    // The catalog is already loaded; only release the slot so a later refresh can run.
+                    _fetchingProducts = false;
+                    _pendingProductFetch = false;
+                    yield break;
+                }
+
+                FailProductFetch("Timeout");
+                yield break;
+            }
+
+            if (!_initializing || IsConnected) yield break;
+
+            _initializing = false;
+            const string message = "Timed out connecting to the store";
+
+            if (ScheduleStoreReconnect())
+            {
+                Debug.LogWarning($"[IAPHelper] {message}. Reconnect {_storeConnectAttempt}/{storeConnectMaxRetries} scheduled.");
+                yield break;
+            }
+
+            Debug.LogWarning($"[IAPHelper] {message}.");
+            OnConnectionFailed?.Invoke(message);
+            Raise(nameof(IAPGlobalEvents.onConnectionFailed), () => globalEvents.onConnectionFailed?.Invoke(message));
         }
 
         #endregion
