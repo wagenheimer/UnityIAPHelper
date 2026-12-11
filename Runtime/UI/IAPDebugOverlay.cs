@@ -167,10 +167,12 @@ namespace Wagenheimer.IAPHelper.UI
             if (ApplyGlobalVisibility())
                 return;
 
+#if ENABLE_LEGACY_INPUT_MANAGER // legacy Input throws when only the new Input System is on
             if (Input.GetKeyDown(toggleKey))
             {
                 SetOpen(!_isOpen);
             }
+#endif
 
             if (_logDirty && _isOpen)
             {
@@ -178,7 +180,7 @@ namespace Wagenheimer.IAPHelper.UI
                 RefreshEventLog();
             }
 
-            if (_isOpen && Time.unscaledTime - _lastRefreshTime >= RefreshInterval)
+            if (_isOpen && !IsPointerHeld && Time.unscaledTime - _lastRefreshTime >= RefreshInterval)
             {
                 _lastRefreshTime = Time.unscaledTime;
                 RefreshData();
@@ -224,12 +226,24 @@ namespace Wagenheimer.IAPHelper.UI
             _root = _uiDocument.rootVisualElement;
             _root.Clear();
             _root.pickingMode = PickingMode.Ignore;
+            TrackPointer(_root);
 
             BuildFloatingButton();
             BuildWindow();
 
             SetOpen(false);
             RefreshData();
+        }
+
+        // A periodic rebuild would destroy the button under the finger and swallow the tap.
+        private float _pointerDownAt = -1f;
+        private bool IsPointerHeld => _pointerDownAt >= 0f && Time.unscaledTime - _pointerDownAt < 5f;
+
+        private void TrackPointer(VisualElement root)
+        {
+            root.RegisterCallback<PointerDownEvent>(_ => _pointerDownAt = Time.unscaledTime, TrickleDown.TrickleDown);
+            root.RegisterCallback<PointerUpEvent>(_ => _pointerDownAt = -1f, TrickleDown.TrickleDown);
+            root.RegisterCallback<PointerCancelEvent>(_ => _pointerDownAt = -1f, TrickleDown.TrickleDown);
         }
 
         private float LoadZoom()
