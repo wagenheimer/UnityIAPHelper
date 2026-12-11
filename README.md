@@ -175,11 +175,13 @@ if (gate.IsPaywalled(level)) ShowUnlockForm();            // keep a visible "Res
 
 ## In-Game Runtime Debug Panel (`IAPDebugOverlay`)
 
-Testing IAP in sandbox or on physical test tracks can be tedious. `IAPHelper` includes an in-game debug overlay:
+Testing IAP in sandbox or on physical test tracks can be tedious. `IAPHelper` includes an in-game debug page.
+It needs the shared debug overlay package `com.wagenheimer.debugkit`
+(`https://github.com/wagenheimer/UnityDebugKit.git#v1.0.0`); without it the package still compiles and the overlay does nothing.
 
 - **Activation**:
-  - Add `IAPDebugOverlay` to your scene, or click **Add Debug Overlay** in the `IAPHelper` Inspector.
-  - Press `F10` during gameplay or tap the floating **IAP DBG** button.
+  - Keep **Enable In-Game Debug Overlay** on in the `IAPHelper` Inspector, or add `IAPDebugOverlay` to your scene.
+  - Press `F10` during gameplay, or tap the floating **DEBUG** button and pick **IAP Helper**.
 - **Capabilities**:
   - Inspect store connection state, products loaded, and current runtime platform.
   - Dynamic table of all catalog products with real-time price and ownership status.
@@ -190,17 +192,9 @@ Testing IAP in sandbox or on physical test tracks can be tedious. `IAPHelper` in
 
 ---
 
-### Hiding every Wagenheimer debug overlay at once
+### Hiding the debug overlay
 
-For screenshots, trailers or store captures, **Tools ▸ Wagenheimer ▸ Debug Overlays** (Package Hub) turns off
-every Wagenheimer overlay together (POOLS, console, RATE, SOCIAL, TRACK, ADS, BUILD, IAP):
-
-- **Hide All Debug Overlays**: hides them in Play Mode right away (PlayerPrefs key `Wagenheimer.DebugOverlays.Hidden` = 1);
-  untick it and they come back. Game code can do the same with `DebugOverlayGate.SetHidden(true)`, also in a development build.
-- **Strip From Builds (current platform)**: adds the `WAGENHEIMER_NO_DEBUG_OVERLAYS` scripting define, so no overlay is created
-  at all, in the Editor or in builds.
-
-Without Package Hub, set that key or define yourself. This overlay's own settings keep working; the shared switch only adds an "off".
+The visibility switches (hide for screenshots, strip from builds) belong to `com.wagenheimer.debugkit`; see its README.
 
 ## Editor Dashboard & Verification Center
 
