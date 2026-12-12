@@ -1,6 +1,6 @@
 # Unity IAP Helper
 
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=flat&logo=buymeacoffee&logoColor=000000)](https://buymeacoffee.com/)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=flat&logo=buymeacoffee&logoColor=000000)](https://buymeacoffee.com/wagenheimer)
 
 [![UPM](https://img.shields.io/badge/UPM-com.wagenheimer.iaphelper-green.svg)](https://github.com/wagenheimer/UnityIAPHelper)
 [![Version](https://img.shields.io/github/v/tag/wagenheimer/UnityIAPHelper?label=version&color=blue)](https://github.com/wagenheimer/UnityIAPHelper/releases)
