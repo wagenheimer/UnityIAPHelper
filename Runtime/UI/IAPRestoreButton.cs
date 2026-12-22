@@ -150,7 +150,8 @@ namespace Wagenheimer.IAPHelper.UI
                 {
                     SetLoadingState(false);
                     _isRestoring = false;
-                    Debug.LogError("[IAPRestoreButton] IAPHelper failed to initialize.");
+                    // Same as IAPProductButton: store unavailable is reported to the player, not as an error.
+                    Debug.LogWarning("[IAPRestoreButton] IAPHelper failed to initialize.");
                     onRestoreFailed?.Invoke(Localized("iapnotready", "Store connection unavailable"));
                     return;
                 }

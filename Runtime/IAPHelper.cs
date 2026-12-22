@@ -1136,6 +1136,34 @@ namespace Wagenheimer.IAPHelper
         /// </remarks>
         public async Task<PurchaseResult> PurchaseAsync(string productId, Action onGrantContent = null, float timeoutSeconds = 60f)
         {
+            // A second tap on the same product while its purchase is still open used to start a second store
+            // request: Google Play rejects it with "Duplicate purchase attempted in quick succession"
+            // (BillingResponseCode.DeveloperError, Sentry SANTAS-HOLIDAY-17). Join the running purchase instead.
+            if (!string.IsNullOrEmpty(productId) && _purchasesInFlight.TryGetValue(productId, out var running))
+            {
+                Debug.LogWarning($"[IAPHelper] Purchase of '{productId}' is already in progress: joining it instead of asking the store again.");
+                return await running;
+            }
+
+            var purchase = PurchaseCoreAsync(productId, onGrantContent, timeoutSeconds);
+            if (string.IsNullOrEmpty(productId)) return await purchase;
+
+            _purchasesInFlight[productId] = purchase;
+            try
+            {
+                return await purchase;
+            }
+            finally
+            {
+                _purchasesInFlight.Remove(productId);
+            }
+        }
+
+        /// <summary>Purchases currently waiting on the store, by product id (see <see cref="PurchaseAsync"/>).</summary>
+        private readonly Dictionary<string, Task<PurchaseResult>> _purchasesInFlight = new Dictionary<string, Task<PurchaseResult>>();
+
+        private async Task<PurchaseResult> PurchaseCoreAsync(string productId, Action onGrantContent, float timeoutSeconds)
+        {
             var tcs = new TaskCompletionSource<PurchaseResult>();
 
             Debug.Log($"[IAPHelper] PurchaseAsync('{productId}') requested | connected={IsConnected}, productsLoaded={ProductsLoaded} | {DescribeOwnership(productId)}");
@@ -1509,6 +1537,15 @@ namespace Wagenheimer.IAPHelper
                 OnPurchaseFailed?.Invoke(failedOrder);
                 OnPurchaseCancelled?.Invoke(cancelledId);
                 Raise(nameof(IAPGlobalEvents.onPurchaseCancelled), () => globalEvents.onPurchaseCancelled?.Invoke());
+                return;
+            }
+
+            if (failedOrder?.Details != null &&
+                failedOrder.Details.IndexOf("Duplicate purchase attempted", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                // Google Play refused a repeated request for a purchase that is still open. The first request keeps
+                // going, so do not report a failure (it would also fail the pending PurchaseAsync). Not an error.
+                Debug.LogWarning($"[IAPHelper] Store ignored a duplicate purchase request: {failedOrder.Details}");
                 return;
             }
 

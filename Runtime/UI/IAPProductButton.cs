@@ -306,7 +306,9 @@ namespace Wagenheimer.IAPHelper.UI
                 {
                     SetLoadingState(false);
                     _isPurchasing = false;
-                    Debug.LogError("[IAPProductButton] IAPHelper failed to initialize.");
+                    // The store connection is down (offline, no Play services, old device): the player is told via
+                    // onPurchaseFailed below, so this is a warning, not a crash-reporting error (SANTAS-HOLIDAY-1Q).
+                    Debug.LogWarning("[IAPProductButton] IAPHelper failed to initialize.");
                     onPurchaseFailed?.Invoke("Store connection unavailable");
                     return;
                 }
