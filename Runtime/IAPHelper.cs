@@ -456,7 +456,8 @@ namespace Wagenheimer.IAPHelper
                 return;
             }
 
-            if (IsInitialized)
+            // A store that dropped after the catalog loaded must be able to connect again.
+            if (IsInitialized && IsConnected)
             {
                 Debug.LogWarning("[IAPHelper] Already initialized.");
                 return;
@@ -674,7 +675,7 @@ namespace Wagenheimer.IAPHelper
             yield return new WaitForSecondsRealtime(delay);
             _storeConnectRetryRoutine = null;
 
-            if (IsConnected || IsInitialized)
+            if (IsConnected)
                 yield break;
 
             Debug.Log($"[IAPHelper] Reconnecting to the store (attempt {_storeConnectAttempt}/{storeConnectMaxRetries})...");
@@ -887,6 +888,7 @@ namespace Wagenheimer.IAPHelper
                 if (IsInitialized)
                 {
                     // The catalog is already loaded; only release the slot so a later refresh can run.
+                    _initializing = false;
                     _fetchingProducts = false;
                     _pendingProductFetch = false;
                     yield break;
@@ -1510,9 +1512,102 @@ namespace Wagenheimer.IAPHelper
                 return;
             }
 
-            Debug.LogError($"[IAPHelper] Purchase failed: {failedOrder.FailureReason} - {failedOrder.Details}");
+            if (IsStoreConnectionLost(failedOrder))
+            {
+                if (TryPurchaseAgainAfterReconnect(failedOrder))
+                    return;
+
+                // The Play Store service on the device is unavailable: not a defect, so no crash-reporter error.
+                Debug.LogWarning($"[IAPHelper] Purchase failed, store connection lost: {failedOrder.FailureReason} - {failedOrder.Details}");
+            }
+            else
+            {
+                Debug.LogError($"[IAPHelper] Purchase failed: {failedOrder.FailureReason} - {failedOrder.Details}");
+            }
+
+            ReportPurchaseFailed(failedOrder);
+        }
+
+        private void ReportPurchaseFailed(FailedOrder failedOrder)
+        {
             OnPurchaseFailed?.Invoke(failedOrder);
             Raise(nameof(IAPGlobalEvents.onPurchaseFailed), () => globalEvents.onPurchaseFailed?.Invoke(failedOrder.FailureReason.ToString()));
+        }
+
+        /// <summary>
+        /// True when Google Play refused the purchase because its billing service had dropped. The payment sheet
+        /// never opened, so nothing was charged and the purchase can safely be started again.
+        /// </summary>
+        private static bool IsStoreConnectionLost(FailedOrder failed) =>
+            !string.IsNullOrEmpty(failed?.Details) &&
+            (failed.Details.IndexOf("ServiceDisconnected", StringComparison.OrdinalIgnoreCase) >= 0 ||
+             failed.Details.IndexOf("Service connection is disconnected", StringComparison.OrdinalIgnoreCase) >= 0);
+
+        /// <summary>Google Play reports one refused purchase twice, about a second apart; wait for both before retrying.</summary>
+        private const float PurchaseRetryGraceSeconds = 2f;
+
+        private const float PurchaseRetryConnectTimeoutSeconds = 15f;
+
+        /// <summary>After a retry, a new connection failure is reported instead of retried for this long.</summary>
+        private const float PurchaseRetryCooldownSeconds = 30f;
+
+        private Coroutine _purchaseRetryRoutine;
+        private float _purchaseRetryBlockedUntil;
+
+        /// <summary>Reconnects and starts the purchase once more; false when the failure must be reported.</summary>
+        private bool TryPurchaseAgainAfterReconnect(FailedOrder failedOrder)
+        {
+            // Second report of the failure that is already being handled.
+            if (_purchaseRetryRoutine != null)
+                return true;
+
+            if (!isActiveAndEnabled || Time.realtimeSinceStartup < _purchaseRetryBlockedUntil)
+                return false;
+
+            string productId = GetOrderProductId(failedOrder);
+            if (string.IsNullOrEmpty(productId) || productId == "unknown")
+                productId = s_lastRequestedProductId;
+            if (string.IsNullOrEmpty(productId))
+                return false;
+
+            Debug.LogWarning($"[IAPHelper] Store connection lost while purchasing '{productId}' ({failedOrder.Details}). Reconnecting and trying once more.");
+            IsConnected = false;
+            _purchaseRetryRoutine = StartCoroutine(ReconnectThenPurchase(productId, failedOrder));
+            return true;
+        }
+
+        private IEnumerator ReconnectThenPurchase(string productId, FailedOrder failedOrder)
+        {
+            yield return new WaitForSecondsRealtime(PurchaseRetryGraceSeconds);
+
+            _storeConnectAttempt = 0;
+            if (!IsConnected)
+                Initialize();
+
+            // A new tap on the buy button meanwhile waits for the store by itself and starts the purchase.
+            bool handledByNewRequest = _waitingForStore;
+            float deadline = Time.realtimeSinceStartup + PurchaseRetryConnectTimeoutSeconds;
+            while (!IsStoreReady && Time.realtimeSinceStartup < deadline)
+            {
+                yield return null;
+                handledByNewRequest |= _waitingForStore;
+            }
+
+            _purchaseRetryRoutine = null;
+            _purchaseRetryBlockedUntil = Time.realtimeSinceStartup + PurchaseRetryCooldownSeconds;
+
+            if (handledByNewRequest)
+                yield break;
+
+            if (IsStoreReady)
+            {
+                Debug.Log($"[IAPHelper] Store reconnected; purchasing '{productId}' again.");
+                Purchase(productId);
+                yield break;
+            }
+
+            Debug.LogWarning($"[IAPHelper] Could not reconnect to the store to purchase '{productId}'.");
+            ReportPurchaseFailed(failedOrder);
         }
 
         /// <summary>
