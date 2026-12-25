@@ -213,6 +213,7 @@ namespace Wagenheimer.IAPHelper
                     return;
                 }
 
+                IAPLog.Warning($"[{GetType().Name}] Purchase of {productId} failed: {result.FailureReason ?? PurchaseFailureReason.Unknown}");
                 string errorMsg = GetErrorMessage(result.FailureReason ?? PurchaseFailureReason.Unknown);
                 ShowError(errorMsg);
             }
@@ -418,16 +419,18 @@ namespace Wagenheimer.IAPHelper
             }
         }
 
+        // The popup text is translated and is only the consequence: the cause was already logged, as an error when it is
+        // one. A second error here created one crash-reporter issue per language (STORM-TALE-2-7).
         protected virtual void ShowError(string message)
         {
             if (OnShowErrorNotification != null)
             {
-                IAPLog.Error($"[{GetType().Name}] ERROR shown to the player via popup hook: {message}");
+                IAPLog.Warning($"[{GetType().Name}] ERROR shown to the player via popup hook: {message}");
                 OnShowErrorNotification.Invoke(message);
             }
             else
             {
-                IAPLog.Error($"[{GetType().Name}] ERROR (console only, OnShowErrorNotification is not set): {message}");
+                IAPLog.Warning($"[{GetType().Name}] ERROR (console only, OnShowErrorNotification is not set): {message}");
             }
         }
 
