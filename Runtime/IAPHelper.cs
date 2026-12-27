@@ -1557,6 +1557,12 @@ namespace Wagenheimer.IAPHelper
                 // The Play Store service on the device is unavailable: not a defect, so no crash-reporter error.
                 Debug.LogWarning($"[IAPHelper] Purchase failed, store connection lost: {failedOrder.FailureReason} - {failedOrder.Details}");
             }
+            else if (IsPaymentRefused(failedOrder))
+            {
+                // The store refused the payment (no funds, card declined, billing not offered to this account). The
+                // player is told through OnPurchaseFailed; it is not a defect, so no crash-reporter error.
+                Debug.LogWarning($"[IAPHelper] Purchase refused by the store: {failedOrder.FailureReason} - {failedOrder.Details}");
+            }
             else
             {
                 Debug.LogError($"[IAPHelper] Purchase failed: {failedOrder.FailureReason} - {failedOrder.Details}");
@@ -1570,6 +1576,16 @@ namespace Wagenheimer.IAPHelper
             OnPurchaseFailed?.Invoke(failedOrder);
             Raise(nameof(IAPGlobalEvents.onPurchaseFailed), () => globalEvents.onPurchaseFailed?.Invoke(failedOrder.FailureReason.ToString()));
         }
+
+        /// <summary>
+        /// True when the store itself refused the payment. Google Play reports a declined card or missing funds as
+        /// BillingUnavailable, the same code it uses when billing is not available for the account or device.
+        /// </summary>
+        private static bool IsPaymentRefused(FailedOrder failed) =>
+            failed != null &&
+            (failed.FailureReason == PurchaseFailureReason.PaymentDeclined ||
+             (!string.IsNullOrEmpty(failed.Details) &&
+              failed.Details.IndexOf("BillingResponseCode = BillingUnavailable", StringComparison.OrdinalIgnoreCase) >= 0));
 
         /// <summary>
         /// True when Google Play refused the purchase because its billing service had dropped. The payment sheet
